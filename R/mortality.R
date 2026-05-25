@@ -26,7 +26,7 @@ cncpt_env <- new.env()
 
 # Task description
 time_flow <- "sequential" # static / sequential / continuous
-time_unit <- hours
+time_unit <- mins
 freq <- 1L
 max_len <- hours(24L)
 
@@ -61,7 +61,7 @@ outc <- filter_step(outc, ~ . == TRUE)
 
 # Define observation times ------------------------------------------------
 
-stop_obs_at(outc, offset = hours(0L), by_ref = TRUE)
+stop_obs_at(outc, offset = ricu:::re_time(hours(0L), time_unit(freq)), by_ref = TRUE)
 stop_obs_at(patients, offset = ricu:::re_time(max_len, time_unit(freq)), by_ref = TRUE)
 
 
@@ -72,7 +72,7 @@ stop_obs_at(patients, offset = ricu:::re_time(max_len, time_unit(freq)), by_ref 
 
 # 6. Died within the first 30 hours of ICU admission
 x <- filter_step(outc, ~ . == TRUE)
-x <- filter_step(x, ~ . < 30, col = index_col)
+x <- filter_step(x, ~ . < 30 * 60, col = index_col)  # 30 hours expressed in minutes
 
 excl6 <- unique(x[, id_vars(x), with = FALSE])
 
@@ -113,8 +113,7 @@ ind <- index_var(outc_fmt)
 outc_fmt[, c(ind) := NULL]
 rename_cols(outc_fmt, c("stay_id", "label"), by_ref = TRUE)
 
-dyn_fmt <- function_step(dyn, map_to_grid)
-dyn_fmt <- filter_step(dyn_fmt, patients)
+dyn_fmt <- function_step(dyn, map_to_grid_sparse)
 rename_cols(dyn_fmt, c("stay_id", "time"), meta_vars(dyn_fmt), by_ref = TRUE)
 
 sta_fmt <- function_step(sta, map_to_patients)

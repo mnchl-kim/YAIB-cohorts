@@ -7,6 +7,43 @@ map_to_grid <- function(x) {
 }
 
 
+# Sparse counterpart of map_to_grid: keeps only rows where >=1 variable was
+# measured, but still restricts to included patients and their (possibly
+# truncated) stay window. Avoids materializing the dense (patient x all-timesteps)
+# grid, which is required for fine-grained intervals (e.g. 1-minute).
+#
+# Returns a plain data.table (ts_tbl / id_tbl classes are stripped). The result
+# carries the same column names as the input but no longer responds to ricu's
+# meta-aware S3 methods. Downstream callers in YAIB-cohorts only need column
+# access, so this is fine.
+map_to_grid_sparse <- function(x) {
+  ids <- id_vars(x)
+  idx <- index_var(x)
+  itv <- ricu::interval(x)
+  win <- as.data.table(patients)[, c(ids, "start", "end"), with = FALSE]
+  res <- merge(as.data.table(x), win, by = ids)
+  res <- res[get(idx) >= start & get(idx) <= end]
+  res[, c("start", "end") := NULL]
+  # Re-cast to ts_tbl so meta_vars / id_vars / index_var keep working downstream
+  ricu::as_ts_tbl(res, id_vars = ids, index_var = idx,
+                  interval = itv, by_ref = TRUE)
+}
+
+
+# Restrict outc to the timestamps present in dyn_fmt (Option B: fully sparse).
+# Negative labels (no event observed) become 0 / FALSE.
+# Used by dynamic-outcome tasks (AKI, sepsis, LoS) so outc.parquet has the same
+# (stay_id, time) keys as dyn.parquet.
+restrict_to_dyn <- function(outc, dyn, label_col = "label", fill_value = 0L) {
+  ids <- intersect(id_vars(outc), id_vars(dyn))
+  idx <- intersect(index_var(outc), index_var(dyn))
+  keys <- dyn[, .SD, .SDcols = c(ids, idx)]
+  res <- merge(keys, outc, by = c(ids, idx), all.x = TRUE, all.y = FALSE)
+  res[is.na(get(label_col)), c(label_col) := fill_value]
+  res
+}
+
+
 pad_rollind <- function(x, n, ...) {
   assert_that(all(is.na(x)) || !any(x < 0, na.rm = TRUE))
   pad_rollsum(x, n, ...) > 0

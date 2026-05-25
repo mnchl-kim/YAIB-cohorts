@@ -26,7 +26,7 @@ cncpt_env <- new.env()
 
 # Task description
 time_flow <- "sequential" # static / sequential / continuous
-time_unit <- hours
+time_unit <- mins
 freq <- 1L
 max_len <- hours(24L)
 
@@ -108,8 +108,7 @@ outc_fmt <- function_step(outc, map_to_patients)
 # TODO: make step to add/remove columns
 rename_cols(outc_fmt, c("stay_id", "label"), by_ref = TRUE)
 
-dyn_fmt <- function_step(dyn, map_to_grid)
-dyn_fmt <- filter_step(dyn_fmt, patients)
+dyn_fmt <- function_step(dyn, map_to_grid_sparse)
 rename_cols(dyn_fmt, c("stay_id", "time"), meta_vars(dyn_fmt), by_ref = TRUE)
 
 sta_fmt <- function_step(sta, map_to_patients)

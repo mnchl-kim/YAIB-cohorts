@@ -27,7 +27,7 @@ cncpt_env <- new.env()
 
 # Task description
 time_flow <- "sequential" # sequential / continuous
-time_unit <- hours
+time_unit <- mins
 freq <- 1L
 max_len <- hours(7 * 24)  # = 7 days
 
@@ -55,13 +55,13 @@ patients <- patients[id_col(patients) %in% id_col(base)]
 
 # Define outcome ----------------------------------------------------------
 
-outc <- load_step(dict["aki"], cache = TRUE)
+outc <- load_step(dict["aki"], interval = time_unit(freq), cache = TRUE)
 outc <- summary_step(outc, "first")
 
 
 # Define observation times ------------------------------------------------
 
-stop_obs_at(outc, offset = hours(6L), by_ref = TRUE)
+stop_obs_at(outc, offset = ricu:::re_time(hours(6L), time_unit(freq)), by_ref = TRUE)
 stop_obs_at(patients, offset = ricu:::re_time(max_len, time_unit(freq)), by_ref = TRUE)
 
 
@@ -81,7 +81,7 @@ prevalence <- function(concept, hospital_ids, ...) {
 }
 
 if (src %in% c("eicu", "eicu_demo")) {
-  x1 <- load_step(dict["aki"], cache = TRUE)
+  x1 <- load_step(dict["aki"], interval = time_unit(freq), cache = TRUE)
   x2 <- summary_step(x1, "exists")
   x3 <- load_step(dict["hospital_id"])
   x4 <- function_step(x2, prevalence, hospital_ids = x3)
@@ -94,9 +94,9 @@ if (src %in% c("eicu", "eicu_demo")) {
 
 
 # 7. AKI onset before 6h in the ICU
-x1 <- load_step(dict["aki"], cache = TRUE)
+x1 <- load_step(dict["aki"], interval = time_unit(freq), cache = TRUE)
 x2 <- summary_step(x1, "first")
-x3 <- filter_step(x2, ~ . < 6, col = index_col)
+x3 <- filter_step(x2, ~ . < 6 * 60, col = index_col)  # 6 hours expressed in minutes
 
 excl7 <- unique(x3[, id_vars(x3), with = FALSE])
 
@@ -112,7 +112,7 @@ baseline_candidates <- function(x) {
   x
 }
 
-x1 <- load_step(dict["crea"], cache = TRUE)
+x1 <- load_step(dict["crea"], interval = time_unit(freq), cache = TRUE)
 x2 <- mutate_step(x1, ~ cummin(.), by = id_var(x1))
 x3 <- function_step(x2, baseline_candidates)
 x4 <- summary_step(x3, "last")
@@ -132,18 +132,23 @@ patient_ids <- patients[, .SD, .SDcols = id_var(patients)]
 # Prepare data ------------------------------------------------------------
 
 # Get predictors
-dyn <- load_step(dict[dynamic_vars], cache = TRUE)
+dyn <- load_step(dict[dynamic_vars], interval = time_unit(freq), cache = TRUE)
 sta <- load_step(dict[static_vars], cache = TRUE)
 
 # Transform all variables into the target format
 assert_that(outcome_type == "dynamic", time_flow == "sequential")
 
 outc_fmt <- function_step(outc, map_to_grid)
-outc_fmt <- function_step(outc_fmt, outcome_window, window = c(6L, 6L))
+outc_fmt <- function_step(outc_fmt, outcome_window, window = c(6L * 60L, 6L * 60L))  # +/-6 hours in minutes
 rename_cols(outc_fmt, c("stay_id", "time", "label"), by_ref = TRUE)
 
-dyn_fmt <- function_step(dyn, map_to_grid)
+dyn_fmt <- function_step(dyn, map_to_grid_sparse)
 rename_cols(dyn_fmt, c("stay_id", "time"), meta_vars(dyn_fmt), by_ref = TRUE)
+
+# Option B (fully sparse): restrict outc to the timestamps present in dyn.
+# Without this, outc.parquet would carry one dense row per patient-minute,
+# overwhelming disk at 1-min resolution.
+outc_fmt <- restrict_to_dyn(outc_fmt, dyn_fmt, label_col = "label", fill_value = 0L)
 
 sta_fmt <- sta[patient_ids]  # TODO: make into step
 rename_cols(sta_fmt, c("stay_id"), id_vars(sta), by_ref = TRUE)

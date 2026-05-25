@@ -26,7 +26,7 @@ cncpt_env <- new.env()
 
 # Task description
 time_flow <- "sequential" # sequential / continuous
-time_unit <- hours
+time_unit <- mins
 freq <- 1L
 max_len <- hours(7 * 24)  # = 7 days
 
@@ -54,8 +54,8 @@ patients <- patients[id_col(patients) %in% id_col(base)]
 
 # Define outcome ----------------------------------------------------------
 
-outc <- load_step(dict["los_icu"], cache = TRUE)
-outc <- mutate_step(outc, ~ hours(floor(. * 24L)))
+outc <- load_step(dict["los_icu"], interval = time_unit(freq), cache = TRUE)
+outc <- mutate_step(outc, ~ mins(floor(. * 24L * 60L)))  # los_icu (days) -> minutes
 
 
 # Define observation times ------------------------------------------------
@@ -77,18 +77,22 @@ patient_ids <- patients[, .SD, .SDcols = id_var(patients)]
 # Prepare data ------------------------------------------------------------
 
 # Get predictors
-dyn <- load_step(dict[dynamic_vars], cache = TRUE)
+dyn <- load_step(dict[dynamic_vars], interval = time_unit(freq), cache = TRUE)
 sta <- load_step(dict[static_vars], cache = TRUE)
 
 # Transform all variables into the target format
 assert_that(outcome_type == "dynamic", time_flow == "sequential")
 
 outc_fmt <- function_step(outc, map_to_grid)
-outc_fmt[, los_icu := pmin(7 * 24, los_icu - start)]
+outc_fmt[, los_icu := pmin(7 * 24 * 60, los_icu - start)]  # cap at 7 days expressed in minutes
 rename_cols(outc_fmt, c("stay_id", "time", "label"), by_ref = TRUE)
 
-dyn_fmt <- function_step(dyn, map_to_grid)
+dyn_fmt <- function_step(dyn, map_to_grid_sparse)
 rename_cols(dyn_fmt, c("stay_id", "time"), meta_vars(dyn_fmt), by_ref = TRUE)
+
+# Option B (fully sparse): restrict outc to the timestamps present in dyn.
+# `label` here is remaining ICU time (numeric); NA fill is 0 minutes.
+outc_fmt <- restrict_to_dyn(outc_fmt, dyn_fmt, label_col = "label", fill_value = 0L)
 
 sta_fmt <- sta[patient_ids]  # TODO: make into step
 rename_cols(sta_fmt, c("stay_id"), id_vars(sta), by_ref = TRUE)

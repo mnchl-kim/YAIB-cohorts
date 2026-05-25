@@ -26,9 +26,9 @@ cncpt_env <- new.env()
 
 # Task description
 time_flow <- "sequential" # sequential / continuous
-time_unit <- hours
+time_unit <- mins
 freq <- 1L
-max_len <- 7 * 24  # = 7 days
+max_len <- 7 * 24  # = 7 days (expressed in hours; wrapped in `hours(...)` below)
 
 static_vars <- c("age", "sex", "ethnic", "adm", "los_icu", "los_hosp")
 
@@ -91,25 +91,48 @@ excl3 <- unique(x[, id_vars(x), with = FALSE])
 
 
 # 4. More than 12 hour gaps between measurements
-map_to_grid <- function(x) {
-  grid <- ricu::expand(patients)
-  merge(grid, x, all.x = TRUE)
-}
-
-longest_rle <- function(x, val) {
-  x <- x[, rle(.SD[[data_var(x)]]), by = c(id_vars(x))]
-  x <- x[values != val, lengths := 0]
-  x[, .(lengths = max(lengths)), , by = c(id_vars(x))]
-}
-
+# Sparse rewrite: instead of expanding to a dense (patient x timestep) grid
+# and finding the longest run of empty bins, we look at the time difference
+# between consecutive non-empty measurement timestamps (with stay start/end
+# added as virtual entries). This is mathematically equivalent up to a single
+# timestep at grid boundaries and avoids materializing the dense grid, which
+# is infeasible at minute-level intervals.
 x <- load_step(dict[dynamic_vars], interval=time_unit(freq), cache = TRUE)
-x <- function_step(x, map_to_grid)
-x <- function_step(x, n_obs_per_row)
-x <- mutate_step(x, ~ . > 0)
-x <- function_step(x, longest_rle, val = FALSE)
-x <- filter_step(x, ~ . > as.numeric(ricu:::re_time(hours(12), time_unit(1)) / freq))
 
-excl4 <- unique(x[, id_vars(x), with = FALSE])
+gap_ids <- id_vars(x)
+gap_idx <- index_var(x)
+
+# Strip ts_tbl / win_tbl classes before column-renaming gymnastics: the
+# subclasses cache the index-var name in their attributes and will fail
+# validation after `setnames`. Plain data.table is sufficient here.
+
+# All timestamps where >=1 dynamic var was measured (one row per (id, time)).
+# Restrict to the patient's stay window: ricu returns measurements that may
+# pre-date ICU admission (negative offsets) or extend past stop_obs_at end;
+# the original `map_to_grid`-based logic implicitly dropped these by densifying
+# only [start, end], so we must do the same here.
+gap_bounds <- as.data.table(patients)[, c(gap_ids, "start", "end"), with = FALSE]
+gap_times <- unique(as.data.table(x)[, c(gap_ids, gap_idx), with = FALSE])
+gap_times <- merge(gap_times, gap_bounds, by = gap_ids)
+gap_times <- gap_times[get(gap_idx) >= start & get(gap_idx) <= end]
+gap_times[, c("start", "end") := NULL]
+
+# Augment with stay boundaries so leading/trailing gaps are detected too
+gap_start <- gap_bounds[, c(gap_ids, "start"), with = FALSE]
+setnames(gap_start, "start", gap_idx)
+gap_end <- gap_bounds[, c(gap_ids, "end"), with = FALSE]
+setnames(gap_end, "end", gap_idx)
+
+gap_all <- rbindlist(list(gap_times, gap_start, gap_end), use.names = TRUE)
+setorderv(gap_all, c(gap_ids, gap_idx))
+
+gap_all[, gap := c(NA, diff(as.numeric(get(gap_idx)))), by = c(gap_ids)]
+gap_max <- gap_all[, .(max_gap = max(gap, na.rm = TRUE)), by = c(gap_ids)]
+
+# Threshold = 12 hours expressed in the current grid's units
+gap_threshold <- as.numeric(ricu:::re_time(hours(12), time_unit(freq)))
+
+excl4 <- gap_max[max_gap > gap_threshold, .SD, .SDcols = gap_ids]
 
 
 # 5. Age < 18
@@ -134,7 +157,8 @@ dyn <- load_step(dict[dynamic_vars], interval=time_unit(freq), cache = TRUE)
 sta <- load_step(dict[static_vars], cache = TRUE)
 
 # Transform all variables into the target format
-dyn_fmt <- function_step(dyn, map_to_grid)
+# Use sparse mapper: keeps only rows where >=1 dynamic var was measured.
+dyn_fmt <- function_step(dyn, map_to_grid_sparse)
 rename_cols(dyn_fmt, c("stay_id", "time"), meta_vars(dyn_fmt), by_ref = TRUE)
 
 sta_fmt <- sta[patient_ids]  # TODO: make into step
