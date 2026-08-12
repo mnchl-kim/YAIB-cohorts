@@ -30,7 +30,7 @@ time_unit <- hours
 freq <- 1L
 max_len <- 7 * 24  # = 7 days
 
-static_vars <- c("age", "sex", "ethnic", "adm", "los_icu", "los_hosp")
+static_vars <- c("age", "sex", "ethnic", "adm", "los_icu", "los_hosp", "height", "weight")
 
 dynamic_vars <- c("alb", "alp", "alt", "ast", "be", "bicar", "bili", "bili_dir",
                   "bnd", "bun", "ca", "cai", "ck", "ckmb", "cl", "crea", "crp", 
