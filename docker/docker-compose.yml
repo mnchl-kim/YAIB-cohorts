@@ -6,10 +6,12 @@ services:
       
     volumes:
       - ..:/home/ruser/app
-      - /team/team_bs_ic/personal/mincheol.kim/data/icu:/home/ruser/data
+      - /data/mincheol.kim/data/public/ricu:/home/ruser/data
 
     environment: 
       - RENV_CONFIG_CACHE_ENABLED=FALSE
+
+    mem_limit: 150g
 
     tty: true
     stdin_open: true
